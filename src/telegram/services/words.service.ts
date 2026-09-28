@@ -1,8 +1,21 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { Word } from '@prisma/client';
+import { Dictionary, Word } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getLanguage } from '../../languages';
 
+/**
+ * Напрямок тренування (назви історичні, лишені для сумісності з callback_data у старих повідомленнях):
+ *  'en' — показуємо слово мовою, яку вчать, згадуємо переклад
+ *  'uk' — показуємо переклад, згадуємо слово
+ */
 export type LearningMode = 'en' | 'uk';
+
+/** Підпис напрямку для словника, напр. 🇩🇰 → 🇺🇦. */
+export function directionLabel(dict: Dictionary, mode: LearningMode, sep = ' → '): string {
+  const learn = getLanguage(dict.learnLang).flag;
+  const native = getLanguage(dict.nativeLang).flag;
+  return mode === 'en' ? `${learn}${sep}${native}` : `${native}${sep}${learn}`;
+}
 
 export interface WordStats {
   total: number;
@@ -39,13 +52,14 @@ export class WordsService {
    * cycleReset=true означає, що це слово вже з нового кола (усі попередні пройдено).
    */
   async getRandomWord(
-    telegramId: bigint,
+    dict: Dictionary,
     mode: LearningMode,
   ): Promise<{ word: Word; cycleReset: boolean; done: number; total: number }> {
+    const dictionaryId = dict.id;
     const { passed: passedField, learned: learnedField } = FIELDS[mode];
 
     const availableWhere = {
-      userId: telegramId,
+      dictionaryId,
       [learnedField]: false,
       [passedField]: false,
     };
@@ -55,19 +69,19 @@ export class WordsService {
 
     if (count === 0) {
       const totalNotLearned = await this.prisma.word.count({
-        where: { userId: telegramId, [learnedField]: false },
+        where: { dictionaryId, [learnedField]: false },
       });
 
       if (totalNotLearned === 0) {
         throw new Error(
-          `Немає слів для напрямку "${mode === 'en' ? '🇺🇸 → 🇺🇦' : '🇺🇦 → 🇺🇸'}". ` +
+          `Немає слів для напрямку "${directionLabel(dict, mode)}". ` +
             `Натисніть "🔄 Синхронізувати" або зніміть мітки "вивчено".`,
         );
       }
 
-      this.logger.log(`Скидаємо цикл ${mode} для user ${telegramId}`);
+      this.logger.log(`Скидаємо цикл ${mode} для словника ${dictionaryId}`);
       await this.prisma.word.updateMany({
-        where: { userId: telegramId, [learnedField]: false },
+        where: { dictionaryId, [learnedField]: false },
         data: { [passedField]: false },
       });
 
@@ -93,10 +107,10 @@ export class WordsService {
     // Прогрес у поточному колі: скільки пройдено (разом із цим словом) з усіх не-вивчених.
     const [done, total] = await Promise.all([
       this.prisma.word.count({
-        where: { userId: telegramId, [learnedField]: false, [passedField]: true },
+        where: { dictionaryId, [learnedField]: false, [passedField]: true },
       }),
       this.prisma.word.count({
-        where: { userId: telegramId, [learnedField]: false },
+        where: { dictionaryId, [learnedField]: false },
       }),
     ]);
 
@@ -107,31 +121,35 @@ export class WordsService {
    * Вивчене слово в напрямку, у якому його показали.
    * EN-напрямок і UK-напрямок незалежні.
    */
-  async markLearned(wordId: string, mode: LearningMode): Promise<void> {
+  async markLearned(wordId: string, mode: LearningMode): Promise<Dictionary> {
     const { learned: learnedField } = FIELDS[mode];
-    await this.prisma.word.update({
+    const word = await this.prisma.word.update({
       where: { id: wordId },
       data: { [learnedField]: true },
+      include: { dictionary: true },
     });
+    return word.dictionary;
   }
 
   /**
    * Знімає мітку "вивчено" з обох напрямків — слово знову потрапить у навчання.
    */
-  async unmarkLearned(wordId: string): Promise<void> {
-    await this.prisma.word.update({
+  async unmarkLearned(wordId: string): Promise<string> {
+    const word = await this.prisma.word.update({
       where: { id: wordId },
       data: { learnedEn: false, learnedUk: false },
+      select: { dictionaryId: true },
     });
+    return word.dictionaryId;
   }
 
   /**
-   * Знімає "вивчено" з усіх слів юзера (обидва напрямки).
+   * Знімає "вивчено" з усіх слів словника (обидва напрямки).
    */
-  async clearAllLearned(telegramId: bigint): Promise<number> {
+  async clearAllLearned(dictionaryId: string): Promise<number> {
     const result = await this.prisma.word.updateMany({
       where: {
-        userId: telegramId,
+        dictionaryId,
         OR: [{ learnedEn: true }, { learnedUk: true }],
       },
       data: { learnedEn: false, learnedUk: false },
@@ -142,10 +160,10 @@ export class WordsService {
   /**
    * Список усіх слів, які вивчені хоч в одному напрямку.
    */
-  async getLearnedWords(telegramId: bigint): Promise<Word[]> {
+  async getLearnedWords(dictionaryId: string): Promise<Word[]> {
     return this.prisma.word.findMany({
       where: {
-        userId: telegramId,
+        dictionaryId,
         OR: [{ learnedEn: true }, { learnedUk: true }],
       },
       orderBy: { english: 'asc' },
@@ -158,13 +176,14 @@ export class WordsService {
    * cycleReset=true означає, що це слово вже з нового кола (усі попередні пройдено).
    */
   async getReviewWord(
-    telegramId: bigint,
+    dict: Dictionary,
     mode: LearningMode,
   ): Promise<{ word: Word; cycleReset: boolean; done: number; total: number }> {
+    const dictionaryId = dict.id;
     const { learned: learnedField, review: countField } = FIELDS[mode];
 
     const availableWhere = {
-      userId: telegramId,
+      dictionaryId,
       [learnedField]: true,
       [countField]: 0,
     };
@@ -174,19 +193,19 @@ export class WordsService {
 
     if (count === 0) {
       const totalLearned = await this.prisma.word.count({
-        where: { userId: telegramId, [learnedField]: true },
+        where: { dictionaryId, [learnedField]: true },
       });
 
       if (totalLearned === 0) {
         throw new Error(
-          `Немає вивчених слів у напрямку "${mode === 'en' ? '🇺🇸 → 🇺🇦' : '🇺🇦 → 🇺🇸'}". ` +
+          `Немає вивчених слів у напрямку "${directionLabel(dict, mode)}". ` +
             `Спочатку повчіть їх у меню навчання.`,
         );
       }
 
-      this.logger.log(`Скидаємо коло повторення ${mode} для user ${telegramId}`);
+      this.logger.log(`Скидаємо коло повторення ${mode} для словника ${dictionaryId}`);
       await this.prisma.word.updateMany({
-        where: { userId: telegramId, [learnedField]: true },
+        where: { dictionaryId, [learnedField]: true },
         data: { [countField]: 0 },
       });
 
@@ -204,10 +223,10 @@ export class WordsService {
     // Прогрес кола повторення: скільки вже повторено (reviewCount>0) з усіх вивчених.
     const [done, total] = await Promise.all([
       this.prisma.word.count({
-        where: { userId: telegramId, [learnedField]: true, [countField]: { gt: 0 } },
+        where: { dictionaryId, [learnedField]: true, [countField]: { gt: 0 } },
       }),
       this.prisma.word.count({
-        where: { userId: telegramId, [learnedField]: true },
+        where: { dictionaryId, [learnedField]: true },
       }),
     ]);
 
@@ -222,30 +241,30 @@ export class WordsService {
     });
   }
 
-  async getReviewStats(telegramId: bigint): Promise<ReviewStats> {
+  async getReviewStats(dictionaryId: string): Promise<ReviewStats> {
     const [learnedEn, learnedUk, remainingEn, remainingUk] = await Promise.all([
-      this.prisma.word.count({ where: { userId: telegramId, learnedEn: true } }),
-      this.prisma.word.count({ where: { userId: telegramId, learnedUk: true } }),
+      this.prisma.word.count({ where: { dictionaryId, learnedEn: true } }),
+      this.prisma.word.count({ where: { dictionaryId, learnedUk: true } }),
       this.prisma.word.count({
-        where: { userId: telegramId, learnedEn: true, reviewCountEn: 0 },
+        where: { dictionaryId, learnedEn: true, reviewCountEn: 0 },
       }),
       this.prisma.word.count({
-        where: { userId: telegramId, learnedUk: true, reviewCountUk: 0 },
+        where: { dictionaryId, learnedUk: true, reviewCountUk: 0 },
       }),
     ]);
     return { learnedEn, learnedUk, remainingEn, remainingUk };
   }
 
-  async getStats(telegramId: bigint): Promise<WordStats> {
+  async getStats(dictionaryId: string): Promise<WordStats> {
     const [total, learnedEn, learnedUk, passedEn, passedUk] = await Promise.all([
-      this.prisma.word.count({ where: { userId: telegramId } }),
-      this.prisma.word.count({ where: { userId: telegramId, learnedEn: true } }),
-      this.prisma.word.count({ where: { userId: telegramId, learnedUk: true } }),
+      this.prisma.word.count({ where: { dictionaryId } }),
+      this.prisma.word.count({ where: { dictionaryId, learnedEn: true } }),
+      this.prisma.word.count({ where: { dictionaryId, learnedUk: true } }),
       this.prisma.word.count({
-        where: { userId: telegramId, learnedEn: false, passedEn: true },
+        where: { dictionaryId, learnedEn: false, passedEn: true },
       }),
       this.prisma.word.count({
-        where: { userId: telegramId, learnedUk: false, passedUk: true },
+        where: { dictionaryId, learnedUk: false, passedUk: true },
       }),
     ]);
 

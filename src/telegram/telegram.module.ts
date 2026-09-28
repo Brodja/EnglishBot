@@ -6,9 +6,10 @@ import { UserModule } from '../user/user.module';
 import { GoogleSheetsModule } from '../google-sheets/google-sheets.module';
 import { FeedbackModule } from '../feedback/feedback.module';
 import { AnnouncementModule } from '../announcement/announcement.module';
+import { DictionaryModule } from '../dictionary/dictionary.module';
 
 @Module({
-  imports: [UserModule, GoogleSheetsModule, FeedbackModule, AnnouncementModule],
+  imports: [UserModule, GoogleSheetsModule, FeedbackModule, AnnouncementModule, DictionaryModule],
   providers: [TelegramService, WordsService, SyncService],
 })
 export class TelegramModule {}

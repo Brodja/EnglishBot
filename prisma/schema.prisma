@@ -13,15 +13,38 @@ model User {
   firstName       String?
   lastName        String?
   username        String?
-  googleSheetsUrl String?
-  lastSyncAt      DateTime?
+  /** Словник, з яким зараз працюють навчання / повторення / синхронізація. */
+  activeDictionaryId String?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  words           Word[]
-  feedbacks       Feedback[]
+  dictionaries     Dictionary[] @relation("UserDictionaries")
+  activeDictionary Dictionary?  @relation("ActiveDictionary", fields: [activeDictionaryId], references: [id], onDelete: SetNull)
+  feedbacks        Feedback[]
 
   @@map("users")
+}
+
+// Словник = одна Google Sheets таблиця + пара мов.
+// learnLang — мова, яку вчать (колонка B), nativeLang — мова перекладу (колонка D).
+// Коди мов — з src/languages.ts.
+model Dictionary {
+  id         String    @id @default(cuid())
+  userId     BigInt
+  name       String
+  learnLang  String
+  nativeLang String
+  sheetUrl   String
+  lastSyncAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user      User   @relation("UserDictionaries", fields: [userId], references: [telegramId], onDelete: Cascade)
+  activeFor User[] @relation("ActiveDictionary")
+  words     Word[]
+
+  @@index([userId])
+  @@map("dictionaries")
 }
 
 model Feedback {
@@ -49,11 +72,15 @@ model Announcement {
   @@map("announcements")
 }
 
+// Назви полів історичні (бот був тільки для англійської):
+//  english      — слово мовою, яку вчать (Dictionary.learnLang)
+//  translation  — переклад (Dictionary.nativeLang)
+//  *En          — напрямок «іноземна → переклад», *Uk — «переклад → іноземна»
 model Word {
-  id          String   @id @default(cuid())
-  userId      BigInt
-  english     String
-  translation String
+  id            String  @id @default(cuid())
+  dictionaryId  String
+  english       String
+  translation   String
   /** Транскрипція з колонки C таблиці. Може бути відсутня. */
   transcription String?
 
@@ -67,12 +94,12 @@ model Word {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  user        User     @relation(fields: [userId], references: [telegramId], onDelete: Cascade)
+  dictionary  Dictionary @relation(fields: [dictionaryId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, english])
-  @@index([userId, learnedEn, passedEn])
-  @@index([userId, learnedUk, passedUk])
-  @@index([userId, learnedEn, reviewCountEn])
-  @@index([userId, learnedUk, reviewCountUk])
+  @@unique([dictionaryId, english])
+  @@index([dictionaryId, learnedEn, passedEn])
+  @@index([dictionaryId, learnedUk, passedUk])
+  @@index([dictionaryId, learnedEn, reviewCountEn])
+  @@index([dictionaryId, learnedUk, reviewCountUk])
   @@map("words")
 }

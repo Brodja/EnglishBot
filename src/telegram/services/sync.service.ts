@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { GoogleSheetsService } from '../../google-sheets/google-sheets.service';
-import { UserService } from '../../user/user.service';
 
 export interface SyncResult {
   added: number;
@@ -17,29 +16,31 @@ export class SyncService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly googleSheetsService: GoogleSheetsService,
-    private readonly userService: UserService,
   ) {}
 
   /**
-   * Синхронізує слова з Google Sheets у БД.
-   *  - INSERT: слова, яких ще нема в БД
+   * Синхронізує слова одного словника з його Google Sheets таблицею.
+   *  - INSERT: слова, яких ще нема в словнику
    *  - UPDATE: переклад або транскрипція змінились
    *  - DELETE: слово зникло з таблиці (або має маркер "вивчено" в колонці F — фільтр у GoogleSheetsService)
-   * Прогрес (passedEn/passedUk/learned) збережених слів НЕ скидається.
+   * Прогрес (passed/learned/review) збережених слів НЕ скидається.
    */
-  async syncWords(telegramId: bigint): Promise<SyncResult> {
-    const user = await this.userService.findByTelegramId(telegramId);
-    if (!user?.googleSheetsUrl) {
-      throw new Error('Спочатку додайте посилання на Google Sheets.');
+  async syncWords(dictionaryId: string): Promise<SyncResult> {
+    const dictionary = await this.prisma.dictionary.findUnique({
+      where: { id: dictionaryId },
+    });
+    if (!dictionary) {
+      throw new Error('Словник не знайдено.');
+    }
+    if (!dictionary.sheetUrl) {
+      throw new Error('У словника немає посилання на таблицю. Додай його в «📂 Мої словники».');
     }
 
-    this.logger.log(`Sync words for user ${telegramId}`);
+    this.logger.log(`Sync dictionary ${dictionaryId} (user ${dictionary.userId})`);
 
-    const sheetRows = await this.googleSheetsService.extractWordsFromSheet(
-      user.googleSheetsUrl,
-    );
+    const sheetRows = await this.googleSheetsService.extractWordsFromSheet(dictionary.sheetUrl);
 
-    // Нормалізуємо: lowercase + trim. english виступає унікальним ключем у межах юзера.
+    // Нормалізуємо: lowercase + trim. english виступає унікальним ключем у межах словника.
     type SheetWord = { english: string; translation: string; transcription: string | null };
     const sheetMap = new Map<string, SheetWord>();
     for (const row of sheetRows) {
@@ -53,7 +54,7 @@ export class SyncService {
     }
 
     const existing = await this.prisma.word.findMany({
-      where: { userId: telegramId },
+      where: { dictionaryId },
       select: { id: true, english: true, translation: true, transcription: true },
     });
     const existingMap = new Map(existing.map((w) => [w.english, w]));
@@ -85,7 +86,7 @@ export class SyncService {
       if (toCreate.length) {
         await tx.word.createMany({
           data: toCreate.map((w) => ({
-            userId: telegramId,
+            dictionaryId,
             english: w.english,
             translation: w.translation,
             transcription: w.transcription,
@@ -101,8 +102,8 @@ export class SyncService {
       if (toDelete.length) {
         await tx.word.deleteMany({ where: { id: { in: toDelete } } });
       }
-      await tx.user.update({
-        where: { telegramId },
+      await tx.dictionary.update({
+        where: { id: dictionaryId },
         data: { lastSyncAt: new Date() },
       });
     });
@@ -115,7 +116,7 @@ export class SyncService {
     };
 
     this.logger.log(
-      `Sync done for ${telegramId}: +${result.added} ~${result.updated} -${result.removed}, total ${result.total}`,
+      `Sync done for dictionary ${dictionaryId}: +${result.added} ~${result.updated} -${result.removed}, total ${result.total}`,
     );
 
     return result;

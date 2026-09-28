@@ -27,13 +27,6 @@ export class UserService {
     });
   }
 
-  async setGoogleSheetsUrl(telegramId: bigint, url: string): Promise<User> {
-    return this.prisma.user.update({
-      where: { telegramId },
-      data: { googleSheetsUrl: url },
-    });
-  }
-
   async countAll(): Promise<number> {
     return this.prisma.user.count();
   }

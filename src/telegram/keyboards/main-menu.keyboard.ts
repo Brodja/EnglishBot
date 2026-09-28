@@ -1,9 +1,14 @@
 import { Markup } from 'telegraf';
+import { Dictionary } from '@prisma/client';
+import { getLanguage } from '../../languages';
+
+export const DICTIONARIES_BUTTON = '📂 Мої словники';
+export const REVIEW_PREFIX = '🔁';
 
 export const mainMenuKeyboard = (isAdmin = false) => {
   const rows: string[][] = [
     ['📚 Навчання', '🔁 Повторення'],
-    ['🔄 Синхронізувати', '🔗 Моя таблиця'],
+    ['🔄 Синхронізувати', DICTIONARIES_BUTTON],
     ['ℹ️ Допомога', '📝 Оновлення'],
     ['📬 Зворотний зв\'язок'],
   ];
@@ -11,20 +16,27 @@ export const mainMenuKeyboard = (isAdmin = false) => {
   return Markup.keyboard(rows).resize().persistent();
 };
 
-export const learningMenuKeyboard = () =>
+/**
+ * Кнопки напрямку для словника: "🇩🇰 Датська" (показати слово) і "🇺🇦 Українська" (показати переклад).
+ * Текст кнопки розпізнається по прапорцю — див. TelegramService.parseDirectionButton.
+ */
+export const directionButtons = (dict: Dictionary, prefix = ''): [string, string] => {
+  const learn = getLanguage(dict.learnLang);
+  const native = getLanguage(dict.nativeLang);
+  return [`${prefix}${learn.flag} ${learn.name}`, `${prefix}${native.flag} ${native.name}`];
+};
+
+export const learningMenuKeyboard = (dict: Dictionary) =>
   Markup.keyboard([
-    ['🇺🇸 Англійське', '🇺🇦 Український'],
+    directionButtons(dict),
     ['📚 Вивчені', '🔄 Синхронізувати'],
-    ['⬅️ Назад'],
+    [DICTIONARIES_BUTTON, '⬅️ Назад'],
   ])
     .resize()
     .persistent();
 
-export const reviewMenuKeyboard = () =>
-  Markup.keyboard([
-    ['🔁🇺🇸 Англійське', '🔁🇺🇦 Український'],
-    ['⬅️ Назад'],
-  ])
+export const reviewMenuKeyboard = (dict: Dictionary) =>
+  Markup.keyboard([directionButtons(dict, REVIEW_PREFIX), [DICTIONARIES_BUTTON, '⬅️ Назад']])
     .resize()
     .persistent();
 

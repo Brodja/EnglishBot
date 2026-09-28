@@ -1,14 +1,14 @@
 # English Learning Telegram Bot
 
-Telegram бот для вивчення англійських слів з Google Sheets. NestJS + Telegraf + PostgreSQL (Prisma).
+Telegram бот для вивчення слів з Google Sheets (англійська, датська чи будь-яка мова з пулу в `src/languages.ts`). NestJS + Telegraf + PostgreSQL (Prisma).
 
 ## Як це працює
 
-1. Юзер додає посилання на свою Google Sheets таблицю.
-2. Натискає **"🔄 Синхронізувати"** — бот витягує слова з таблиці і зберігає у Postgres (diff: додає нові, оновлює змінені переклади/транскрипції, видаляє ті що зникли).
+1. Юзер створює **словник** («📂 Мої словники» → «➕ Додати»): обирає мову слів, мову перекладу і надсилає посилання на Google Sheets таблицю. Словників може бути кілька, один з них — активний.
+2. Натискає **"🔄 Синхронізувати"** — бот витягує слова активного словника з таблиці і зберігає у Postgres (diff: додає нові, оновлює змінені переклади/транскрипції, видаляє ті що зникли).
 3. У режимі навчання бот рандомно видає:
-   - 🇺🇸 англійське слово (переклад прихований через MarkdownV2 spoiler)
-   - 🇺🇦 переклад (англійське слово приховане)
+   - слово мовою, яку вчать (переклад прихований через MarkdownV2 spoiler)
+   - переклад (слово приховане)
 4. Кожне показане слово помічається `passedEn` або `passedUk` — щоб не повторювати в межах поточного циклу.
 5. Коли всі не-вивчені слова в межах режиму пройдені — цикл скидається автоматично, починається нове коло.
 6. Кнопка **"✅ Вивчено"** під словом ставить `learned=true` — таке слово більше не випадає у навчанні.
@@ -74,6 +74,7 @@ git push
 На сервері, у папці проєкту, строго в такому порядку:
 
 ```bash
+docker exec sh_postgres pg_dump -U <user> -d <db> -Fc > ~/englishbot_$(date +%F_%H%M).dump   # бекап; user/db — з DATABASE_URL у .env
 git pull
 npm install                  # postinstall перегенерує Prisma client (обов'язково, якщо мінялась schema.prisma)
 npx prisma migrate deploy    # ДО рестарту: новий код може вже читати нові колонки
@@ -84,6 +85,53 @@ pm2 restart <назва процесу>  # подивитись назву: pm2 
 Після деплою:
 - Якщо в `changelog.ts` є запис з `announce: true` — зайти в бота як адмін і розіслати через «📢 Анонсувати».
 - Якщо змінилась логіка читання таблиці — юзерам треба натиснути «🔄 Синхронізувати», щоб дані підтягнулись.
+
+### Протестувати міграцію на копії прод-БД локально
+
+На сервері зробити дамп (див. вище), скопіювати його собі:
+
+```bash
+scp user@server:~/englishbot_XXXX.dump .
+```
+
+Підняти окремий тимчасовий Postgres (не чіпає локальну dev-БД), залити дамп і прокатити міграції.
+
+> **Windows:** у Git Bash спершу виконай `export MSYS_NO_PATHCONV=1`, інакше `/tmp/...` у `docker exec` підміниться на віндовий шлях. У PowerShell останню команду пиши як `$env:DATABASE_URL="postgresql://englishbot:englishbot_pass@localhost:55433/englishbot"; npx prisma migrate deploy`.
+
+```bash
+docker run -d --name englishbot_prodcopy -e POSTGRES_USER=englishbot -e POSTGRES_PASSWORD=englishbot_pass -e POSTGRES_DB=englishbot -p 55433:5432 postgres:16-alpine
+docker cp englishbot_XXXX.dump englishbot_prodcopy:/tmp/prod.dump
+docker exec englishbot_prodcopy pg_restore -U englishbot -d englishbot --no-owner --no-privileges /tmp/prod.dump
+DATABASE_URL=postgresql://englishbot:englishbot_pass@localhost:55433/englishbot npx prisma migrate deploy
+```
+
+Прибрати після перевірки:
+
+```bash
+docker rm -f englishbot_prodcopy
+```
+
+### Якщо міграція впала
+
+Міграції з переносом даних обгорнуті в `BEGIN/COMMIT`, тож при помилці БД лишається як була. Але Prisma запам'ятовує невдалу спробу і не дасть запустити наступну, поки не позначити її відкоченою:
+
+```bash
+npx prisma migrate resolve --rolled-back <назва_міграції>
+```
+
+Бот при цьому не перезапускай — старий код працює зі старою схемою. Виправ причину і повтори `npx prisma migrate deploy`.
+
+### Повний відкат з бекапу
+
+Якщо міграція пройшла, але дані виявились неправильні:
+
+```bash
+pm2 stop <назва процесу>
+psql "$DATABASE_URL" -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
+pg_restore -d "$DATABASE_URL" --no-owner --no-privileges ~/englishbot_XXXX.dump
+```
+
+Після цього задеплоїти попередній коміт (`git checkout <коміт>`, `npm install`, `npm run build`, `pm2 restart`).
 
 ## Корисні команди
 
