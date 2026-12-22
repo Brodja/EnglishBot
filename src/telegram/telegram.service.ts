@@ -35,6 +35,10 @@ type View = { text: string; keyboard: InlineKeyboard };
 /** Максимум словників на юзера. */
 const MAX_DICTIONARIES = 10;
 
+/** Скільки повторюваних слів показувати після синхронізації та до якої довжини обрізати кожне. */
+const MAX_SHOWN_DUPLICATES = 10;
+const MAX_DUPLICATE_WORD_LENGTH = 50;
+
 /** Підписи кнопок напрямку зі старої (до-словникової) клавіатури — можуть лишатись у юзерів. */
 const LEGACY_DIRECTION_LABELS = ['Англійське', 'Український'];
 
@@ -648,8 +652,26 @@ export class TelegramService implements OnModuleInit {
       `➕ Додано: ${r.added}\n` +
       `📝 Оновлено: ${r.updated}\n` +
       `➖ Видалено: ${r.removed}\n` +
-      `📊 Всього в словнику «${dict.name}»: ${r.total}`
+      `📊 Всього в словнику «${dict.name}»: ${r.total}` +
+      this.formatDuplicates(r.duplicates)
     );
+  }
+
+  private formatDuplicates(words: string[]): string {
+    if (!words.length) return '';
+
+    const lines = words.slice(0, MAX_SHOWN_DUPLICATES).map((word) => {
+      // Ріжемо за кодовими точками, щоб не розірвати емодзі навпіл.
+      const chars = Array.from(word);
+      return chars.length > MAX_DUPLICATE_WORD_LENGTH
+        ? `• ${chars.slice(0, MAX_DUPLICATE_WORD_LENGTH).join('')}…`
+        : `• ${word}`;
+    });
+    if (words.length > MAX_SHOWN_DUPLICATES) {
+      lines.push(`і ще ${words.length - MAX_SHOWN_DUPLICATES}`);
+    }
+
+    return `\n\n⚠️ Повторюються в таблиці:\n${lines.join('\n')}`;
   }
 
   /** Синк зі статус-повідомленням, яке редагується в результат. true — успіх. */
