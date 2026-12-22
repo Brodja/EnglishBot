@@ -132,12 +132,12 @@ n/a — один процес, нових викликів немає.
 ## 13. Traceability
 | ID | Tasks | Tests / checks | Commit |
 |----|-------|----------------|--------|
-| AC-1 | T1 | H1 (unit); manual (stack) | — |
-| AC-2 | T1 | H2 (unit) | — |
-| AC-3 | T1 | H3 (unit) | — |
-| AC-4 | T1 | H4 (unit); manual (stack) | — |
-| AC-5 | T1 | H5 (unit) | — |
-| AC-6 | T1 | H6 (unit) | — |
-| AC-7 | T1 | H7 (unit) | — |
-| NFR-1 | T1 | H8 (check, §9) | — |
-| U-1 | T1 | H1, H6 (via AC-1, AC-6) | — |
+| AC-1 | T1 | H1 (unit); manual (stack) | 0155302 |
+| AC-2 | T1 | H2 (unit) | 0155302 |
+| AC-3 | T1 | H3 (unit) | 0155302 |
+| AC-4 | T1 | H4 (unit); manual (stack) | 0155302 |
+| AC-5 | T1 | H5 (unit) | 0155302 |
+| AC-6 | T1 | H6 (unit) | 0155302 |
+| AC-7 | T1 | H7 (unit) | 0155302 |
+| NFR-1 | T1 | H8 (check, §9) | 0155302 |
+| U-1 | T1 | H1, H6 (via AC-1, AC-6) | 0155302 |
