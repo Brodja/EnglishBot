@@ -7,6 +7,8 @@ export interface SyncResult {
   updated: number;
   removed: number;
   total: number;
+  /** Слова, що повторюються в таблиці (кожне один раз, у порядку першої появи). */
+  duplicates: string[];
 }
 
 @Injectable()
@@ -43,15 +45,19 @@ export class SyncService {
     // Нормалізуємо: lowercase + trim. english виступає унікальним ключем у межах словника.
     type SheetWord = { english: string; translation: string; transcription: string | null };
     const sheetMap = new Map<string, SheetWord>();
+    const repeatedKeys = new Set<string>();
     for (const row of sheetRows) {
       const key = row.english.toLowerCase().trim();
       if (!key) continue;
+      if (sheetMap.has(key)) repeatedKeys.add(key);
       sheetMap.set(key, {
         english: key,
         translation: row.translation,
         transcription: row.transcription ?? null,
       });
     }
+    // Порядок ключів Map — порядок першої появи слова, а не виявлення повтору.
+    const duplicates = [...sheetMap.keys()].filter((key) => repeatedKeys.has(key));
 
     const existing = await this.prisma.word.findMany({
       where: { dictionaryId },
@@ -113,6 +119,7 @@ export class SyncService {
       updated: toUpdate.length,
       removed: toDelete.length,
       total: sheetMap.size,
+      duplicates,
     };
 
     this.logger.log(
